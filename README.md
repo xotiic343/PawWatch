@@ -1,6 +1,6 @@
-# 🐾 PawWatch — Live Dog Monitor
+# 🐾 PawWatch — Live Pet Monitor
 
-A real-time dog monitoring system using WebRTC. Stream from an Android tablet and watch from any browser.
+A real-time pet monitoring system using WebRTC. Stream from an Android tablet and watch from any browser.
 
 ```
 [Android Tablet] ──WebRTC──► [Signaling Backend (Render)] ◄──WebRTC── [Browser (Vercel)]
