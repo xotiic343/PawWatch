@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PawWatch — Live Dog Monitor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@300;400;500&display=swap');
+
+  :root {
+    --cyan: #00e5ff;
+    --purple: #bf00ff;
+    --dark: #080b12;
+    --surface: rgba(255,255,255,0.04);
+    --surface-hover: rgba(255,255,255,0.08);
+    --border: rgba(255,255,255,0.09);
+    --text: #e8eaf0;
+    --text-muted: rgba(232,234,240,0.45);
+    --glass: rgba(8,11,18,0.72);
+    --radius: 18px;
+    --glow-cyan: 0 0 24px rgba(0,229,255,0.35);
+    --glow-purple: 0 0 24px rgba(191,0,255,0.35);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--dark);
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    overflow-x: hidden;
+  }
+
+  /* ── Noise grain overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ── Ambient orbs ── */
+  .orb {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(80px);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.18;
+  }
+  .orb-1 { width: 520px; height: 520px; background: var(--cyan); top: -180px; left: -120px; animation: drift1 18s ease-in-out infinite alternate; }
+  .orb-2 { width: 440px; height: 440px; background: var(--purple); bottom: -160px; right: -120px; animation: drift2 22s ease-in-out infinite alternate; }
+  .orb-3 { width: 280px; height: 280px; background: #003cff; top: 45%; left: 55%; animation: drift3 14s ease-in-out infinite alternate; }
+
+  @keyframes drift1 { from { transform: translate(0,0) scale(1); } to { transform: translate(40px,60px) scale(1.12); } }
+  @keyframes drift2 { from { transform: translate(0,0) scale(1); } to { transform: translate(-50px,-40px) scale(1.08); } }
+  @keyframes drift3 { from { transform: translate(0,0) scale(1); } to { transform: translate(30px,-30px) scale(0.9); } }
+
+  /* ── Loader ── */
+  #loader {
+    position: fixed; inset: 0;
+    background: var(--dark);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 9999;
+    transition: opacity 0.6s ease, visibility 0.6s ease;
+  }
+  #loader.hidden { opacity: 0; visibility: hidden; }
+  #lottie-paw { width: 160px; height: 160px; }
+  #loader-text {
+    font-family: 'Syne', sans-serif;
+    font-size: 13px;
+    letter-spacing: 0.35em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-top: 20px;
+    animation: pulse-text 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse-text { 0%,100% { opacity: 0.4; } 50% { opacity: 1; } }
+
+  /* ── App shell ── */
+  #app {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 22px 36px;
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(16px);
+  }
+  .logo {
+    display: flex; align-items: center; gap: 12px;
+    font-family: 'Syne', sans-serif;
+    font-weight: 800;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .logo-paw { width: 32px; height: 32px; }
+  .logo span.accent { 
+    background: linear-gradient(90deg, var(--cyan), var(--purple));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .header-status {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #444; transition: background 0.4s; }
+  .dot.live { background: #00ff99; box-shadow: 0 0 8px #00ff99; animation: blink-dot 1.4s ease-in-out infinite; }
+  @keyframes blink-dot { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  /* ── Main layout ── */
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 340px 1fr;
+    gap: 0;
+    max-width: 1400px;
+    margin: 0 auto;
+    width: 100%;
+    padding: 32px 36px;
+    gap: 28px;
+  }
+
+  /* ── Glass card ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    backdrop-filter: blur(20px);
+    padding: 28px;
+    position: relative;
+    overflow: hidden;
+  }
+  .card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.12), transparent);
+  }
+
+  /* ── Sidebar panel ── */
+  .sidebar { display: flex; flex-direction: column; gap: 20px; }
+
+  .panel-label {
+    font-family: 'Syne', sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 16px;
+  }
+
+  /* ── Room input ── */
+  .input-group { display: flex; flex-direction: column; gap: 8px; }
+  .input-group label { font-size: 12px; color: var(--text-muted); letter-spacing: 0.08em; }
+  .room-input-wrap {
+    position: relative;
+    display: flex; align-items: center;
+  }
+  .room-input {
+    width: 100%;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 48px 13px 16px;
+    font-family: 'DM Mono', monospace;
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: 0.3em;
+    color: var(--text);
+    outline: none;
+    text-transform: uppercase;
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  .room-input:focus {
+    border-color: var(--cyan);
+    box-shadow: var(--glow-cyan);
+  }
+  .room-input::placeholder { color: rgba(255,255,255,0.18); letter-spacing: 0.2em; font-size: 16px; }
+  .gen-btn {
+    position: absolute; right: 10px;
+    background: none; border: none; cursor: pointer;
+    color: var(--text-muted); font-size: 18px;
+    padding: 4px; border-radius: 6px;
+    transition: color 0.2s;
+  }
+  .gen-btn:hover { color: var(--cyan); }
+
+  /* ── Password field ── */
+  .password-input {
+    width: 100%;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 16px;
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  .password-input:focus { border-color: var(--purple); box-shadow: var(--glow-purple); }
+  .password-input::placeholder { color: rgba(255,255,255,0.2); }
+
+  /* ── Connect button ── */
+  .connect-btn {
+    width: 100%;
+    padding: 15px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(135deg, var(--cyan), var(--purple));
+    font-family: 'Syne', sans-serif;
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #000;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    transition: transform 0.2s, box-shadow 0.2s;
+  }
+  .connect-btn::before {
+    content: '';
+    position: absolute; inset: 0;
+    background: linear-gradient(135deg, #fff2, transparent);
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .connect-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 32px rgba(0,229,255,0.4); }
+  .connect-btn:hover::before { opacity: 1; }
+  .connect-btn:active { transform: translateY(0); }
+  .connect-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+  /* ── Stats row ── */
+  .stats-row {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .stat-block {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .stat-label { font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 5px; }
+  .stat-value { font-family: 'Syne', sans-serif; font-size: 18px; font-weight: 700; }
+  .stat-value.cyan { color: var(--cyan); }
+  .stat-value.purple { color: var(--purple); }
+
+  /* ── Log ── */
+  .event-log {
+    font-size: 11px;
+    color: var(--text-muted);
+    max-height: 130px;
+    overflow-y: auto;
+    display: flex; flex-direction: column; gap: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,0.1) transparent;
+  }
+  .log-entry { display: flex; gap: 8px; }
+  .log-time { color: var(--cyan); opacity: 0.7; flex-shrink: 0; }
+  .log-msg { color: var(--text-muted); }
+
+  /* ── Video panel ── */
+  .video-panel { display: flex; flex-direction: column; gap: 16px; }
+  .video-wrap {
+    position: relative;
+    background: #050709;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    aspect-ratio: 16/9;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #remote-video {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    display: none;
+  }
+  .video-placeholder {
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+    color: var(--text-muted);
+  }
+  .video-placeholder .paw-idle { width: 64px; height: 64px; opacity: 0.3; }
+  .video-placeholder p { font-size: 13px; letter-spacing: 0.08em; }
+
+  /* Video overlays */
+  .video-badge {
+    position: absolute;
+    top: 14px; left: 14px;
+    display: flex; align-items: center; gap: 7px;
+    background: rgba(0,0,0,0.6);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .latency-badge {
+    position: absolute; top: 14px; right: 14px;
+    background: rgba(0,0,0,0.6);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 11px;
+    font-family: 'DM Mono', monospace;
+    color: var(--cyan);
+  }
+
+  /* Controls */
+  .controls {
+    display: flex; gap: 10px; align-items: center;
+  }
+  .ctrl-btn {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 16px;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    display: flex; align-items: center; gap: 8px;
+    transition: background 0.2s, border-color 0.2s;
+  }
+  .ctrl-btn:hover { background: var(--surface-hover); border-color: var(--cyan); }
+  .ctrl-btn svg { width: 16px; height: 16px; }
+  .ctrl-btn.danger:hover { border-color: #ff4466; }
+  .ctrl-spacer { flex: 1; }
+
+  /* ── Toast ── */
+  #toast-wrap {
+    position: fixed; bottom: 28px; right: 28px;
+    display: flex; flex-direction: column; gap: 10px;
+    z-index: 8888;
+  }
+  .toast {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(16px);
+    border-radius: 12px;
+    padding: 13px 18px;
+    font-size: 13px;
+    display: flex; align-items: center; gap: 10px;
+    max-width: 280px;
+    animation: slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1);
+    transition: opacity 0.3s, transform 0.3s;
+  }
+  .toast.out { opacity: 0; transform: translateX(20px); }
+  .toast-icon { font-size: 16px; }
+  @keyframes slide-in { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: translateX(0); } }
+
+  /* ── QR Placeholder ── */
+  #qr-area {
+    display: none;
+    flex-direction: column; align-items: center;
+    gap: 12px;
+    padding-top: 4px;
+  }
+  #qr-area.visible { display: flex; }
+  .qr-box {
+    width: 140px; height: 140px;
+    background: #fff;
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  #qr-canvas { width: 140px; height: 140px; }
+  .qr-hint { font-size: 11px; color: var(--text-muted); text-align: center; letter-spacing: 0.06em; }
+
+  /* ── Responsive ── */
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; padding: 20px; gap: 20px; }
+    header { padding: 16px 20px; }
+  }
+  @media (max-width: 480px) {
+    .stats-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="orb orb-1"></div>
+<div class="orb orb-2"></div>
+<div class="orb orb-3"></div>
+
+<!-- Loader -->
+<div id="loader">
+  <div id="lottie-paw"></div>
+  <div id="loader-text">Sniffing for dogs…</div>
+</div>
+
+<!-- App -->
+<div id="app">
+  <header>
+    <div class="logo">
+      <!-- Tiny inline paw SVG -->
+      <svg class="logo-paw" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <ellipse cx="20" cy="26" rx="10" ry="8" fill="url(#lg1)"/>
+        <ellipse cx="11" cy="16" rx="4" ry="5" fill="url(#lg1)"/>
+        <ellipse cx="20" cy="13" rx="4" ry="5" fill="url(#lg1)"/>
+        <ellipse cx="29" cy="16" rx="4" ry="5" fill="url(#lg1)"/>
+        <defs>
+          <linearGradient id="lg1" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#00e5ff"/>
+            <stop offset="1" stop-color="#bf00ff"/>
+          </linearGradient>
+        </defs>
+      </svg>
+      Paw<span class="accent">Watch</span>
+    </div>
+    <div class="header-status">
+      <div class="dot" id="status-dot"></div>
+      <span id="status-text">Disconnected</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Sidebar -->
+    <aside class="sidebar">
+
+      <!-- Connect card -->
+      <div class="card">
+        <div class="panel-label">Connect to Room</div>
+
+        <div class="input-group" style="margin-bottom:14px;">
+          <label>Room ID</label>
+          <div class="room-input-wrap">
+            <input class="room-input" id="room-id" maxlength="6" placeholder="A7F2K9" autocomplete="off" spellcheck="false">
+            <button class="gen-btn" id="gen-btn" title="Generate random ID">⟳</button>
+          </div>
+        </div>
+
+        <div class="input-group" style="margin-bottom:18px;">
+          <label>Password (optional)</label>
+          <input class="password-input" id="room-password" type="password" placeholder="Leave blank if none">
+        </div>
+
+        <button class="connect-btn" id="connect-btn">Connect</button>
+
+        <div id="qr-area" style="margin-top:18px;">
+          <div class="qr-box"><canvas id="qr-canvas"></canvas></div>
+          <div class="qr-hint">Scan with tablet to pair<br>or share room ID manually</div>
+        </div>
+      </div>
+
+      <!-- Stats card -->
+      <div class="card">
+        <div class="panel-label">Session Info</div>
+        <div class="stats-row">
+          <div class="stat-block">
+            <div class="stat-label">Latency</div>
+            <div class="stat-value cyan" id="stat-latency">—</div>
+          </div>
+          <div class="stat-block">
+            <div class="stat-label">State</div>
+            <div class="stat-value purple" id="stat-state">Idle</div>
+          </div>
+          <div class="stat-block">
+            <div class="stat-label">Resolution</div>
+            <div class="stat-value" id="stat-res" style="font-size:14px;">—</div>
+          </div>
+          <div class="stat-block">
+            <div class="stat-label">Packets</div>
+            <div class="stat-value" id="stat-pkts" style="font-size:14px;">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Log card -->
+      <div class="card">
+        <div class="panel-label">Event Log</div>
+        <div class="event-log" id="event-log">
+          <div class="log-entry"><span class="log-time">--:--</span><span class="log-msg">Waiting for connection…</span></div>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- Video panel -->
+    <section class="video-panel">
+      <div class="video-wrap" id="video-wrap">
+        <video id="remote-video" autoplay playsinline></video>
+
+        <div class="video-placeholder" id="video-placeholder">
+          <!-- Static paw SVG placeholder -->
+          <svg class="paw-idle" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="40" cy="52" rx="20" ry="16" fill="white" opacity="0.12"/>
+            <ellipse cx="22" cy="32" rx="8" ry="10" fill="white" opacity="0.12"/>
+            <ellipse cx="40" cy="26" rx="8" ry="10" fill="white" opacity="0.12"/>
+            <ellipse cx="58" cy="32" rx="8" ry="10" fill="white" opacity="0.12"/>
+          </svg>
+          <p>Enter a room ID and connect to watch your dog</p>
+        </div>
+
+        <div class="video-badge" id="live-badge" style="display:none;">
+          <div class="dot live"></div>
+          LIVE
+        </div>
+        <div class="latency-badge" id="latency-badge" style="display:none;">— ms</div>
+      </div>
+
+      <div class="controls">
+        <button class="ctrl-btn" id="btn-mute" title="Mute/Unmute">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          Mute
+        </button>
+        <button class="ctrl-btn" id="btn-screenshot" title="Screenshot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          Screenshot
+        </button>
+        <button class="ctrl-btn" id="btn-fullscreen" title="Fullscreen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+          </svg>
+          Fullscreen
+        </button>
+        <div class="ctrl-spacer"></div>
+        <button class="ctrl-btn danger" id="btn-disconnect" title="Disconnect">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+          Disconnect
+        </button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Toast container -->
+<div id="toast-wrap"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+//  CONFIG — update BACKEND_URL before deploying
+// ══════════════════════════════════════════════════════════
+const BACKEND_URL = (location.protocol === 'https:' ? 'wss' : 'ws') +
+  '://' + (window.PAWWATCH_BACKEND || 'your-backend.onrender.com');
+
+// ── Lottie loader ──────────────────────────────────────────
+const pawAnimData = {"nm":"newScene","ddd":0,"h":272,"w":318,"meta":{"g":"SVG to Lottie v0.15.1-0.6.0"},"layers":[{"ty":4,"nm":"","sr":1,"st":0,"op":100,"ip":0,"hd":false,"ddd":0,"bm":0,"hasMask":false,"ao":0,"ks":{"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"sk":{"a":0,"k":0},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"sa":{"a":0,"k":0},"o":{"a":0,"k":100}},"ef":[],"shapes":[{"ty":"gr","bm":0,"hd":false,"nm":"","it":[{"ty":"el","bm":0,"hd":false,"nm":"","d":1,"p":{"a":0,"k":[213.813,127.81]},"s":{"a":0,"k":[36,46]}},{"ty":"fl","bm":0,"hd":false,"nm":"","c":{"a":0,"k":[0.9333,0.4706,0.0549]},"r":1,"o":{"a":0,"k":100}},{"ty":"tr","a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"sk":{"a":0,"k":0},"p":{"a":1,"k":[{"o":{"x":0.34,"y":1.56},"i":{"x":0.64,"y":1},"s":[0,372],"t":48},{"s":[87.25170854384592,-86.74450257207474],"t":60}]},"r":{"a":0,"k":28.595000000000002},"sa":{"a":0,"k":0},"o":{"a":1,"k":[{"o":{"x":0.167,"y":0.167},"i":{"x":0.833,"y":0.833},"s":[0],"t":48},{"s":[100],"t":60}]}}]},{"ty":"gr","bm":0,"hd":false,"nm":"","it":[{"ty":"el","bm":0,"hd":false,"nm":"","d":1,"p":{"a":0,"k":[181.318,92.1916]},"s":{"a":0,"k":[36,46]}},{"ty":"fl","bm":0,"hd":false,"nm":"","c":{"a":0,"k":[0.9333,0.4706,0.0549]},"r":1,"o":{"a":0,"k":100}},{"ty":"tr","a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"sk":{"a":0,"k":0},"p":{"a":1,"k":[{"o":{"x":0.34,"y":1.56},"i":{"x":0.64,"y":1},"s":[0,372],"t":36},{"s":[22.652324328155316,-35.090416004449736],"t":60}]},"r":{"a":0,"k":11.7855},"sa":{"a":0,"k":0},"o":{"a":1,"k":[{"o":{"x":0.167,"y":0.167},"i":{"x":0.833,"y":0.833},"s":[0],"t":36},{"s":[100],"t":60}]}}]},{"ty":"gr","bm":0,"hd":false,"nm":"","it":[{"ty":"el","bm":0,"hd":false,"nm":"","d":1,"p":{"a":0,"k":[135.093,92.3541]},"s":{"a":0,"k":[36,46]}},{"ty":"fl","bm":0,"hd":false,"nm":"","c":{"a":0,"k":[0.9333,0.4706,0.0549]},"r":1,"o":{"a":0,"k":100}},{"ty":"tr","a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"sk":{"a":0,"k":0},"p":{"a":1,"k":[{"o":{"x":0.34,"y":1.56},"i":{"x":0.64,"y":1},"s":[0,372],"t":24},{"s":[-21.546535139276756,44.98898132431968],"t":60}]},"r":{"a":0,"k":342.4666},"sa":{"a":0,"k":0},"o":{"a":1,"k":[{"o":{"x":0.167,"y":0.167},"i":{"x":0.833,"y":0.833},"s":[0],"t":24},{"s":[100],"t":60}]}}]},{"ty":"gr","bm":0,"hd":false,"nm":"","it":[{"ty":"el","bm":0,"hd":false,"nm":"","d":1,"p":{"a":0,"k":[105.344,126.009]},"s":{"a":0,"k":[36,46]}},{"ty":"fl","bm":0,"hd":false,"nm":"","c":{"a":0,"k":[0.9333,0.4706,0.0549]},"r":1,"o":{"a":0,"k":100}},{"ty":"tr","a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"sk":{"a":0,"k":0},"p":{"a":1,"k":[{"o":{"x":0.34,"y":1.56},"i":{"x":0.64,"y":1},"s":[0,372],"t":12},{"s":[-50.20798751271249,73.29082858022348],"t":60}]},"r":{"a":0,"k":328.61780000000005},"sa":{"a":0,"k":0},"o":{"a":1,"k":[{"o":{"x":0.167,"y":0.167},"i":{"x":0.833,"y":0.833},"s":[0],"t":12},{"s":[100],"t":60}]}}]},{"ty":"gr","bm":0,"hd":false,"nm":"","it":[{"ty":"sh","bm":0,"hd":false,"nm":"","d":1,"ks":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0],[2.5900000000000034,-7.534999999999997],[-1.5490000000000066,-6.282000000000011],[0,0],[-3.465999999999994,-2.2849999999999966],[0,0],[-4.793000000000006,0.6049999999999898],[0,0],[-5.945999999999998,-0.5829999999999984],[-5.727000000000004,1.2340000000000089],[-2.9710000000000036,1.8880000000000052],[-1.4399999999999977,6.170999999999992],[0.5310000000000059,4.0660000000000025],[2.6980000000000075,4.574999999999989],[3.516999999999996,3.7079999999999984],[3.1260000000000048,4.3870000000000005],[2.492999999999995,4.5],[0,0],[3.9710000000000036,1.4399999999999977],[5.764999999999986,-1.8430000000000035],[2.5660000000000025,-1.659000000000006]],"o":[[-6.509999999999991,4.207999999999998],[0,0],[0,0],[0,0],[-2.103999999999999,6.119],[1.0450000000000017,4.239000000000004],[0,0],[7.173000000000002,4.728000000000009],[0,0],[5.037000000000006,-0.6359999999999957],[0,0],[5.8300000000000125,0.5720000000000027],[3.4410000000000025,-0.7419999999999902],[5.347000000000008,-3.397999999999996],[0.9310000000000116,-3.992999999999995],[-0.6879999999999882,-5.266999999999996],[-2.5970000000000084,-4.401999999999987],[-3.7079999999999984,-3.907999999999987],[-2.586999999999989,-3.6299999999999955],[-2.492999999999995,-4.5],[0,0],[-5.6910000000000025,-2.0630000000000024],[-2.912000000000006,0.9300000000000068],[0,0]],"v":[[143.5,123],[130.5,138],[118.5,153.25],[118,154],[106,170.5],[104.5,187],[109.5,197],[116.5,205],[138.5,205],[150.5,202],[163.5,202],[178.5,205],[193.5,205],[202,202],[211,188.5],[211,178],[207,165],[198,155.5],[188.5,145.5],[183,135.5],[175,125.5],[166,119.5],[150.5,119.5],[143.5,123]]}}},{"ty":"fl","bm":0,"hd":false,"nm":"","c":{"a":0,"k":[0.9333,0.4706,0.0549]},"r":1,"o":{"a":0,"k":100}},{"ty":"tr","a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"sk":{"a":0,"k":0},"p":{"a":1,"k":[{"o":{"x":0.34,"y":1.56},"i":{"x":0.64,"y":1},"s":[0,372],"t":0},{"s":[0,0],"t":60}]},"r":{"a":0,"k":0},"sa":{"a":0,"k":0},"o":{"a":1,"k":[{"o":{"x":0.167,"y":0.167},"i":{"x":0.833,"y":0.833},"s":[0],"t":0},{"s":[100],"t":60}]}}]}],"ind":1}],"v":"5.7.0","fr":60,"op":100,"ip":0,"assets":[]};
+
+const lottieAnim = lottie.loadAnimation({
+  container: document.getElementById('lottie-paw'),
+  renderer: 'svg',
+  loop: true,
+  autoplay: true,
+  animationData: pawAnimData
+});
+
+// Hide loader after a short delay
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    document.getElementById('loader').classList.add('hidden');
+  }, 2200);
+});
+
+// ── Utilities ─────────────────────────────────────────────
+function randomRoomId() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from({length: 6}, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+}
+
+function now() {
+  const d = new Date();
+  return d.toTimeString().slice(0,8);
+}
+
+function log(msg) {
+  const el = document.getElementById('event-log');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="log-time">${now()}</span><span class="log-msg">${msg}</span>`;
+  el.appendChild(entry);
+  el.scrollTop = el.scrollHeight;
+}
+
+function toast(icon, msg, duration = 3200) {
+  const wrap = document.getElementById('toast-wrap');
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.innerHTML = `<span class="toast-icon">${icon}</span><span>${msg}</span>`;
+  wrap.appendChild(t);
+  setTimeout(() => {
+    t.classList.add('out');
+    setTimeout(() => t.remove(), 350);
+  }, duration);
+}
+
+function setStatus(connected) {
+  document.getElementById('status-dot').className = 'dot' + (connected ? ' live' : '');
+  document.getElementById('status-text').textContent = connected ? 'Live' : 'Disconnected';
+  document.getElementById('stat-state').textContent = connected ? 'Connected' : 'Idle';
+}
+
+// ── QR code (simple canvas-based) ─────────────────────────
+// Minimal QR placeholder — draws room ID as text in a box
+function drawQR(roomId) {
+  const canvas = document.getElementById('qr-canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = 140; canvas.height = 140;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0,0,140,140);
+  ctx.fillStyle = '#111';
+  ctx.font = 'bold 22px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(roomId, 70, 65);
+  ctx.font = '11px monospace';
+  ctx.fillStyle = '#555';
+  ctx.fillText('Room ID', 70, 95);
+  ctx.fillText('PawWatch', 70, 112);
+  // Draw finder pattern corners for "QR feel"
+  function corner(x, y) {
+    ctx.strokeStyle='#111'; ctx.lineWidth=2;
+    ctx.strokeRect(x,y,22,22);
+    ctx.fillStyle='#111';
+    ctx.fillRect(x+5,y+5,12,12);
+  }
+  corner(6,6); corner(112,6); corner(6,112);
+}
+
+// ── WebRTC / Signaling ────────────────────────────────────
+let ws = null;
+let pc = null;
+let statsInterval = null;
+let muted = false;
+
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' }
+];
+
+function setupPeerConnection() {
+  pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+  pc.ontrack = (e) => {
+    const video = document.getElementById('remote-video');
+    video.srcObject = e.streams[0];
+    video.style.display = 'block';
+    document.getElementById('video-placeholder').style.display = 'none';
+    document.getElementById('live-badge').style.display = 'flex';
+    document.getElementById('latency-badge').style.display = 'block';
+    setStatus(true);
+    toast('🐾', 'Stream connected!');
+    log('Track received — stream is live');
+
+    video.onloadedmetadata = () => {
+      document.getElementById('stat-res').textContent = `${video.videoWidth}×${video.videoHeight}`;
+    };
+    startStatsPolling();
+  };
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'ice-candidate', candidate: e.candidate }));
+    }
+  };
+
+  pc.onconnectionstatechange = () => {
+    log(`ICE: ${pc.connectionState}`);
+    if (['disconnected','failed','closed'].includes(pc.connectionState)) {
+      handleDisconnect('Connection lost');
+    }
+  };
+}
+
+function startStatsPolling() {
+  if (statsInterval) clearInterval(statsInterval);
+  statsInterval = setInterval(async () => {
+    if (!pc) return;
+    const stats = await pc.getStats();
+    stats.forEach(report => {
+      if (report.type === 'inbound-rtp' && report.kind === 'video') {
+        document.getElementById('stat-pkts').textContent = report.packetsReceived ?? '—';
+      }
+      if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+        const ms = Math.round(report.currentRoundTripTime * 1000 || 0);
+        document.getElementById('stat-latency').textContent = ms + 'ms';
+        document.getElementById('latency-badge').textContent = ms + ' ms';
+      }
+    });
+  }, 1500);
+}
+
+function connect() {
+  const roomId = document.getElementById('room-id').value.trim().toUpperCase();
+  const password = document.getElementById('room-password').value.trim();
+
+  if (roomId.length !== 6) { toast('⚠️', 'Room ID must be 6 characters'); return; }
+
+  if (ws) { ws.close(); ws = null; }
+
+  const url = `${BACKEND_URL}/ws/viewer/${roomId}` + (password ? `?password=${encodeURIComponent(password)}` : '');
+  log(`Connecting to room ${roomId}…`);
+  toast('📡', `Joining room ${roomId}`);
+
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    log('WebSocket connected');
+    setupPeerConnection();
+  };
+
+  ws.onmessage = async (e) => {
+    const msg = JSON.parse(e.data);
+
+    if (msg.type === 'offer') {
+      log('Received offer from tablet');
+      await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription }));
+      log('Answer sent');
+    }
+
+    if (msg.type === 'ice-candidate') {
+      try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch(e) {}
+    }
+
+    if (msg.type === 'error') {
+      toast('❌', msg.message);
+      log(`Error: ${msg.message}`);
+    }
+  };
+
+  ws.onerror = () => { toast('❌', 'WebSocket error'); log('WebSocket error'); };
+  ws.onclose = () => handleDisconnect('WebSocket closed');
+
+  // Show QR
+  drawQR(roomId);
+  document.getElementById('qr-area').classList.add('visible');
+  document.getElementById('connect-btn').disabled = true;
+}
+
+function handleDisconnect(reason) {
+  setStatus(false);
+  if (statsInterval) { clearInterval(statsInterval); statsInterval = null; }
+  const video = document.getElementById('remote-video');
+  video.style.display = 'none';
+  video.srcObject = null;
+  document.getElementById('video-placeholder').style.display = 'flex';
+  document.getElementById('live-badge').style.display = 'none';
+  document.getElementById('latency-badge').style.display = 'none';
+  document.getElementById('connect-btn').disabled = false;
+  document.getElementById('stat-latency').textContent = '—';
+  document.getElementById('stat-res').textContent = '—';
+  document.getElementById('stat-pkts').textContent = '—';
+  log(reason || 'Disconnected');
+  toast('🔌', reason || 'Disconnected');
+  if (pc) { pc.close(); pc = null; }
+}
+
+// ── Button wiring ──────────────────────────────────────────
+document.getElementById('connect-btn').onclick = connect;
+
+document.getElementById('room-id').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') connect();
+});
+
+document.getElementById('gen-btn').onclick = () => {
+  document.getElementById('room-id').value = randomRoomId();
+};
+
+document.getElementById('btn-mute').onclick = () => {
+  const video = document.getElementById('remote-video');
+  muted = !muted;
+  video.muted = muted;
+  document.getElementById('btn-mute').querySelector('svg').style.opacity = muted ? '0.4' : '1';
+  toast(muted ? '🔇' : '🔊', muted ? 'Muted' : 'Unmuted');
+};
+
+document.getElementById('btn-screenshot').onclick = () => {
+  const video = document.getElementById('remote-video');
+  if (!video.srcObject) { toast('⚠️', 'No stream to capture'); return; }
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = `pawwatch-${Date.now()}.png`;
+  a.click();
+  toast('📷', 'Screenshot saved!');
+};
+
+document.getElementById('btn-fullscreen').onclick = () => {
+  const wrap = document.getElementById('video-wrap');
+  if (!document.fullscreenElement) wrap.requestFullscreen?.();
+  else document.exitFullscreen?.();
+};
+
+document.getElementById('btn-disconnect').onclick = () => {
+  if (ws) { ws.close(); ws = null; }
+  handleDisconnect('Manually disconnected');
+};
+
+// Touch-up: uppercase room input
+document.getElementById('room-id').addEventListener('input', (e) => {
+  e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+});
+</script>
+</body>
+</html>
